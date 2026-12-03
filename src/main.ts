@@ -1,4 +1,5 @@
 import { ResourceService } from "./resources";
+import { VideoDeletion, VideoDeletionModal, videoId } from "./video-deletion";
 import {LibraryUpgrade} from "./library-upgrade";
 import {LibraryUpgradeModal} from "./library-upgrade-modal";
 import {PropertyPresentation} from "./property-presentation";
@@ -43,6 +44,7 @@ export default class TSNotesBridgePlugin extends Plugin {
   layoutMigration!: LayoutMigration;
   presentation!: RecordPresentation;
   maintenance!: LibraryMaintenance;
+  private deleteModal: VideoDeletionModal | null = null;
   private indexReady: Promise<void> = Promise.resolve();
   settings: BridgeSettings = structuredClone(defaults);
   bridge!: BridgeServer;
@@ -182,6 +184,7 @@ export default class TSNotesBridgePlugin extends Plugin {
     this.bridge.playback.setPersistence(records=>{logTail=logTail.catch(()=>undefined).then(async()=>{await writeFile(playbackLog+".tmp",JSON.stringify(records),{mode:0o600});await rename(playbackLog+".tmp",playbackLog);}).catch(()=>console.warn("TSNotes:playback_diagnostics_write_failed"));});
     this.register(() => {
       this.active = false;
+      this.deleteModal?.close();
       this.maintenance.deactivate();
       this.invalidateTarget();
       this.bridge.stop();
@@ -192,6 +195,17 @@ export default class TSNotesBridgePlugin extends Plugin {
     this.addCommand({id:"preview-library-layout",name:"Preview library layout migration",callback:()=>{void this.previewLibraryUpgrade();}});
     this.addCommand({id:"show-playback-results",name:"Show recent playback results",callback:()=>this.showPlaybackResults()});
     this.addCommand({id:"reconnect-videoplay",name:"Reconnect VideoPlay",callback:()=>{void this.reconnectPlayback().catch(()=>new Notice("请打开目标浏览器的 TSNotes 配对页重新连接"));}});
+    this.addCommand({
+      id: "delete-video-documents",
+      name: "Delete current video and related documents",
+      checkCallback: checking => {
+        const file = this.app.workspace.getActiveFile();
+        const id = file && videoId(this.app, file);
+        if (!initialized || !file || !id || this.deleteModal || this.records.maintenanceActive) return false;
+        if (!checking) this.previewVideoDeletion(file, id);
+        return true;
+      },
+    });
     this.addCommand({ id: "open-video-library", name: "Open video library", callback: () => { void this.openLibrary("videos"); } });
     this.addCommand({ id: "open-playlist-library", name: "Open playlist library", callback: () => { void this.openLibrary("playlists"); } });
     this.addCommand({ id: "preview-library-migration", name: "Preview Library and property migration", callback: () => { void this.previewLibraryUpgrade(); } });
@@ -261,6 +275,18 @@ export default class TSNotesBridgePlugin extends Plugin {
       const file = this.app.vault.getAbstractFileByPath(path) || this.app.vault.getAbstractFileByPath(legacyViewPath(path,this.settings)||path);
       if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file);
     } catch (e) { new Notice("TSNotes: " + (e instanceof Error ? e.message : String(e))); }
+  }
+  private previewVideoDeletion(file: TFile, id: string): void {
+    try {
+      const deletion = new VideoDeletion(this.app, this.records, this.resources, () => this.active);
+      const plan = deletion.plan(file, id);
+      this.deleteModal = new VideoDeletionModal(
+        this.app, deletion, plan, () => { this.deleteModal = null; },
+      );
+      this.deleteModal.open();
+    } catch (error) {
+      new Notice("TSNotes 无法准备删除：" + (error instanceof Error ? error.message : String(error)));
+    }
   }
   async previewLayout():Promise<void>{
     try{

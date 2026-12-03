@@ -160,3 +160,15 @@ test("damaged backup journals cannot restore or resume any file", async () => {
   await assert.rejects(() => migration.rollbackLibraryMigration(journal, f.io), /backup_damaged/);
   assert.deepEqual(f.files, before);
 });
+
+test("migration accepts a playlist with a deleted member and preserves its relation file", async () => {
+  const f = fixture();
+  const relation = f.files.get(f.names.relation);
+  f.files.delete(f.names.first);
+
+  const plan = migration.planLibraryMigration(await f.io.scan(), settings);
+  assert.deepEqual(plan.errors, []);
+  const journal = await migration.beginLibraryMigration(plan, plan.digest, f.io);
+  await migration.runLibraryMigration(journal, f.io);
+  assert.equal(f.files.get(f.names.relation), relation);
+});

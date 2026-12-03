@@ -261,3 +261,17 @@ test("rename reconciliation rejects a relation belonging to another playlist", a
   );
   assert.deepEqual(parents[0].props.Videos, before);
 });
+
+test("saving another playlist video succeeds after an earlier member was deleted", async () => {
+  const f = fixture();
+  const removed = await f.service.ensure(video(undefined, "one"));
+  const kept = await f.service.ensure(video("another1234", "one"));
+  f.files.delete(removed.path);
+  f.service.index.remove(removed.path);
+
+  await f.service.ensure(video("another1234", "one"));
+  assert.deepEqual([...f.relations.values()][0].members.map(member => member.videoId), [kept.documentId]);
+  const parent = [...f.files.values()].find(file => file.props["Record Type"] === "playlist");
+  assert.equal(parent.props.Videos.length, 1);
+  assert.equal(parent.props["Total Videos"], 1);
+});

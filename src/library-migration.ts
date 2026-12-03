@@ -1,3 +1,4 @@
+import { isUUID } from "./property-rules";
 import { createHash, randomUUID } from "node:crypto";
 import { fileName, safePath, text, type BridgeSettings, type Fields } from "./model";
 import { appendPlaylistEmbed, libraryPaths, libraryViews } from "./library";
@@ -77,7 +78,9 @@ export function planLibraryMigration(snapshot: MigrationSnapshot, settings: Brid
       if (!relation || relation.version !== 1 || relation.playlistId !== parent.props?.TSNotesID || relation.sourceKey !== parent.props?.DedupeKey || !Array.isArray(relation.members)) throw Error();
       const seen = new Set<string>();
       for (const member of relation.members) {
-        if (!member || typeof member.videoId !== "string" || !member.sourceKey || seen.has(member.videoId) || member.sourceIndex !== null && (!Number.isInteger(member.sourceIndex) || member.sourceIndex < 1) || all.filter(f => f.props?.TSNotesID === member.videoId && f.props?.["Record Type"] === "video").length !== 1) throw Error();
+        if (!member || !isUUID(member.videoId) || !member.sourceKey || seen.has(member.videoId) || member.sourceIndex !== null && (!Number.isInteger(member.sourceIndex) || member.sourceIndex < 1)) throw Error();
+        const records = all.filter(f => f.props?.TSNotesID === member.videoId);
+        if (records.length > 1 || records.some(f => f.props?.["Record Type"] !== "video")) throw Error();
         seen.add(member.videoId);
       }
     } catch { errors.push(`Missing or damaged relationship data: ${parent.path}`); }

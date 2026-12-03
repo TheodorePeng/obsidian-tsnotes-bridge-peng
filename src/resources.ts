@@ -25,13 +25,13 @@ export class ResourceService {
   constructor(private app:App,private records:RecordService,private settings:()=>BridgeSettings,vaultId:string,localRoot?:string){if(!uuid(vaultId))throw Error("invalid_vault_id");this.local=localRoot||join(homedir(),"Library","Application Support","TSNotes Bridge Peng","resource-imports",vaultId);}
   dispose(){this.active=false;}
   private assertActive(){if(!this.active)throw Error("plugin_unloaded");if(this.paused||this.records.maintenanceActive)throw Error("library_maintenance_in_progress");}
-  async beginMaintenance():Promise<()=>void>{
+  async beginMaintenance(documentId?:string):Promise<()=>void>{
     if(this.paused)throw Error("resource_maintenance_in_progress");this.paused=true;
     try{
       await this.tail.catch(()=>undefined);
       for(const name of await readdir(this.local).catch(()=>[]))if(uuid(name)){
         const upload=JSON.parse(await readFile(join(this.uploadDir(name),"upload.json"),"utf8").catch(()=>"null")) as Upload|null;
-        if(upload&&!upload.committed&&upload.expires>Date.now())throw Error("active_resource_upload：请先完成或取消资源导入");
+        if(upload&&!upload.committed&&upload.expires>Date.now()&&(!documentId||upload.documentId===documentId))throw Error("active_resource_upload：请先完成或取消资源导入");
       }
       return ()=>{this.paused=false;};
     }catch(error){this.paused=false;throw error;}

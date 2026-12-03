@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { libraryPaths, playlistEmbed } from "./library";
+import { isUUID } from "./property-rules";
 import {
   assertCompatible,
   defaults,
@@ -317,7 +318,7 @@ export class RecordService {
     for (const member of relation.members) {
       if (
         !member ||
-        typeof member.videoId !== "string" ||
+        !isUUID(member.videoId) ||
         !text(member.sourceKey) ||
         (member.sourceIndex !== null &&
           (!Number.isInteger(member.sourceIndex) || member.sourceIndex < 1)) ||
@@ -326,7 +327,7 @@ export class RecordService {
         throw Error("damaged_playlist_relations");
       seen.add(member.videoId);
       const entry = this.index.byId(member.videoId);
-      if (!entry || entry.props["Record Type"] !== "video")
+      if (entry && entry.props["Record Type"] !== "video")
         throw Error("playlist_member_missing_or_invalid");
     }
     return relation;
@@ -341,6 +342,8 @@ export class RecordService {
       parent,
       await this.storage.readRelation(path),
     );
+    // A member can disappear when its video is deleted independently of the playlist.
+    relation.members = relation.members.filter(member => this.index.byId(member.videoId));
     const index = Number(p.record.fields.playlistIndex),
       sourceIndex = Number.isInteger(index) && index > 0 ? index : null;
     const member = relation.members.find(
