@@ -1,6 +1,6 @@
 {
   "name": "obsidian-tsnotes-bridge-peng",
-  "version": "0.1.19",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "@types/ws": "^8.18.1",
     "esbuild": "^0.25.0",
     "obsidian": "^1.8.7",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "yaml": "^2.9.1"
   }
 }

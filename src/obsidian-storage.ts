@@ -15,7 +15,7 @@ export function storageFor(app: App, presentation: { open(file: TFile): Promise<
   };
   const relationPath = (path: string) => {
     safePath(path);
-    if (!/\/_data\/playlists\/[a-f0-9-]{36}\.json$/.test(path))
+    if (!/\/(?:_data|_system)\/playlists\/[a-f0-9-]{36}\.json$/.test(path))
       throw Error("invalid_relation_path");
   };
   return {
@@ -100,6 +100,10 @@ export async function ensureLibraryViews(app: App, settings: BridgeSettings): Pr
 async function createMissingViews(app: App, settings: BridgeSettings): Promise<void> {
   assertLibraryLayout(app, settings);
   const paths = libraryPaths(settings);
+  if ("descriptor" in paths) {
+    if(!app.vault.getAbstractFileByPath(paths.descriptor))throw Error("Library v5 描述缺失，请检查后重新加载");
+    return;
+  }
   if (!app.vault.getAbstractFileByPath(paths.membersBase) && app.vault.getAbstractFileByPath(`${paths.root}/_data/views/Playlist Videos.base`))
     throw Error(`请先在 Obsidian 中将旧共享 Base 移动到 ${paths.membersBase}，以保留已有视图设置及引用。`);
   for (const view of [...libraryViews(settings), libraryGuide(settings)]) {

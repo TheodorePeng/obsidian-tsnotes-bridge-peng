@@ -2,7 +2,7 @@ import {App, Modal, Notice, Setting} from "obsidian";
 import type {LibraryUpgrade, UpgradePreview} from "./library-upgrade";
 
 export class LibraryUpgradeModal extends Modal {
-  constructor(app: App, private upgrade: LibraryUpgrade, private plan: UpgradePreview, private report: string) {super(app);}
+  constructor(app: App, private upgrade: LibraryUpgrade, private plan: UpgradePreview, private report: string, private completed?:()=>Promise<void>) {super(app);}
   onOpen(): void {this.render();}
   private render(): void {
     this.titleEl.setText("TSNotes Library 与属性迁移预览"); this.contentEl.empty();
@@ -19,7 +19,7 @@ export class LibraryUpgradeModal extends Modal {
     this.contentEl.createEl("p", {text: "确认摘要：" + this.plan.digest});
     new Setting(this.contentEl).addButton(button => button.setButtonText("确认清单并迁移").setCta().setDisabled(!!this.plan.issues.length || !this.plan.folders.length).onClick(async () => {
       button.setDisabled(true);
-      try {const result = await this.upgrade.apply(this.plan, this.plan.digest); new Notice("Library 迁移完成，备份：" + this.upgrade.local + "/" + result.id, 12000); this.close();}
+      try {const result = await this.upgrade.apply(this.plan, this.plan.digest); new Notice("Library 迁移完成，备份：" + this.upgrade.local + "/" + result.id, 12000); this.close(); await this.completed?.();}
       catch (error) {new Notice("迁移已停止：" + (error instanceof Error ? error.message : String(error)), 12000);}
     }));
   }

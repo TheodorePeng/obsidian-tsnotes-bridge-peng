@@ -1,3 +1,5 @@
+import {V5Upgrade} from "./v5-upgrade";
+import {V5Modal} from "./v5-modal";
 import { ResourceService } from "./resources";
 import { VideoDeletion, VideoDeletionModal, videoId } from "./video-deletion";
 import {LibraryUpgrade} from "./library-upgrade";
@@ -40,6 +42,9 @@ export default class TSNotesBridgePlugin extends Plugin {
   records!: RecordService;
   resources!: ResourceService;
   upgrade!: LibraryUpgrade;
+  v5!: V5Upgrade;
+  private legacy=false;
+  private v5Modal?:V5Modal;
   propertyPresentation!: PropertyPresentation;
   layoutMigration!: LayoutMigration;
   presentation!: RecordPresentation;
@@ -88,6 +93,8 @@ export default class TSNotesBridgePlugin extends Plugin {
     this.resources = new ResourceService(this.app, this.records, () => this.settings, this.local.vaultId);
     this.upgrade = new LibraryUpgrade(this.app, this.records, this.resources, () => this.settings, this.local.vaultId);
     await this.upgrade.initialize();
+    this.v5=new V5Upgrade(this.app,this.records,this.resources,this.settings,s=>this.saveData(s));
+    this.register(()=>{this.v5.disposed=true;this.v5Modal?.close()});
     this.register(() => this.upgrade.dispose());
     this.propertyPresentation = new PropertyPresentation(this.app, () => this.settings);
     this.register(() => this.propertyPresentation.dispose());
@@ -118,8 +125,7 @@ export default class TSNotesBridgePlugin extends Plugin {
       if (files.some((f) => !this.app.metadataCache.getFileCache(f))) return;
       for (const file of files) index(file);
       initialized = true;
-      resolveIndex();
-      void ensureLibraryViews(this.app, this.settings).catch(e => new Notice("TSNotes 库视图未初始化：" + e.message));
+      void this.initializeLibrary().catch(e=>new Notice("TSNotes 库待检查："+String(e),12000)).finally(resolveIndex);
     };
     this.app.workspace.onLayoutReady(initialize);
     this.registerEvent(this.app.metadataCache.on("resolved", initialize));
@@ -128,6 +134,7 @@ export default class TSNotesBridgePlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, old) => {
+        if(this.v5.busy||this.v5.blocked)return;
         this.resources.index.remove(old);
         if (file instanceof TFile) { index(file); void this.resources.renamed(old, file.path).catch(e => new Notice("TSNotes 资源链接："+e.message)); }
         const entry = this.records.index.entries.get(old);
@@ -156,7 +163,7 @@ export default class TSNotesBridgePlugin extends Plugin {
           resolve();
         });
       });
-      if (r.action === "ensure" || r.action === "refresh" || r.action.startsWith("resource-")) {this.upgrade.assertReady(); assertLibraryLayout(this.app, this.settings);}
+      if (r.action === "ensure" || r.action === "refresh" || r.action.startsWith("resource-")) {this.v5.assertReady();this.upgrade.assertReady(); assertLibraryLayout(this.app, this.settings);}
       if (r.action.startsWith("resource-")) return this.resources.handle(r.action, r.payload);
       if (r.action === "ensure")
         return this.records.ensure(r.payload.record, r.payload.open !== false);
@@ -201,7 +208,7 @@ export default class TSNotesBridgePlugin extends Plugin {
       checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
         const id = file && videoId(this.app, file);
-        if (!initialized || !file || !id || this.deleteModal || this.records.maintenanceActive) return false;
+        if (this.v5.blocked || !initialized || !file || !id || this.deleteModal || this.records.maintenanceActive) return false;
         if (!checking) this.previewVideoDeletion(file, id);
         return true;
       },
@@ -270,7 +277,7 @@ export default class TSNotesBridgePlugin extends Plugin {
     try {
       const core = (this.app as App & { internalPlugins?: { getPluginById: (id: string) => { enabled?: boolean } | undefined } }).internalPlugins?.getPluginById("bases");
       if (!core?.enabled) { new Notice("库视图需要 Obsidian 1.9+ 并启用核心 Bases 插件；不会自动更改设置。"); return; }
-      await ensureLibraryViews(this.app, this.settings);
+      await this.indexReady; this.v5.assertReady(); await ensureLibraryViews(this.app, this.settings);
       const paths = libraryPaths(this.settings), path = kind === "videos" ? paths.videoBase : paths.playlistBase;
       const file = this.app.vault.getAbstractFileByPath(path) || this.app.vault.getAbstractFileByPath(legacyViewPath(path,this.settings)||path);
       if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file);
@@ -301,16 +308,34 @@ export default class TSNotesBridgePlugin extends Plugin {
     try { await this.indexReady; const plan = await this.maintenance.preview(), report = await this.maintenance.exportPreview(plan); new MigrationPreviewModal(this.app, this.maintenance, plan, report).open(); }
     catch (e) { new Notice("TSNotes: " + (e instanceof Error ? e.message : String(e)), 10000); }
   }
+  private async initializeLibrary(){
+    this.upgrade.assertReady();
+    const status=await this.v5.initialize();this.legacy=status==="legacy";
+    if(status==="v4") await this.showV5();
+  }
+  async showV5(next=this.settings){
+    try{
+      const preview=await this.v5.preview(next);
+      if(!preview.plan.changes.length){new Notice("Library v5 已是最新结构");return;}
+      if(!this.active)return;
+      this.v5Modal?.close();
+      this.v5Modal=new V5Modal(this.app,this.v5,preview);this.v5Modal.open();
+    }catch(e){new Notice("Library 预检停止："+String(e),12000);}
+  }
   async previewLibraryUpgrade(): Promise<void> {
-    try {await this.indexReady; const plan = await this.upgrade.preview(), report = await this.upgrade.exportPreview(plan); new LibraryUpgradeModal(this.app, this.upgrade, plan, report).open();}
+    await this.indexReady;
+    if(!this.legacy)return this.showV5();
+    try {await this.indexReady; const plan = await this.upgrade.preview(), report = await this.upgrade.exportPreview(plan); new LibraryUpgradeModal(this.app, this.upgrade, plan, report, async()=>{await ensureLibraryViews(this.app,this.settings);await this.initializeLibrary();}).open();}
     catch (error) {new Notice("迁移预览失败：" + (error instanceof Error ? error.message : String(error)), 10000);}
   }
   async recoverLibraryUpgrade(mode: "resume" | "rollback"): Promise<void> {
     try {
-      const journal = await this.upgrade.latest(), modal = new Modal(this.app);
+      const latest=await this.v5.latest();
+      const useV5=latest&&latest.phase!=="rolled-back";
+      const journal = useV5?latest:await this.upgrade.latest(), modal = new Modal(this.app);
       modal.titleEl.setText(mode === "resume" ? "恢复 Library 迁移" : "回滚 Library 迁移");
       modal.contentEl.createEl("p", {text: `任务 ${journal.id} · ${journal.phase}。文件已变化或存在新编辑时会停止。`});
-      new Setting(modal.contentEl).addButton(button => button.setButtonText("确认" + (mode === "resume" ? "恢复" : "回滚")).onClick(async () => {button.setDisabled(true); try {await this.upgrade[mode](); new Notice("操作完成"); modal.close();} catch (error) {new Notice("操作停止：" + String(error), 10000);}})); modal.open();
+      new Setting(modal.contentEl).addButton(button => button.setButtonText("确认" + (mode === "resume" ? "恢复" : "回滚")).onClick(async () => {button.setDisabled(true); try {if(useV5)await this.v5.recover(mode==="rollback");else await this.upgrade[mode](); new Notice("操作完成"); modal.close();} catch (error) {new Notice("操作停止：" + String(error), 10000);}})); modal.open();
     } catch (error) {new Notice("恢复信息不可用：" + String(error), 10000);}
   }
   async openLibraryGuide(): Promise<void> {
@@ -505,32 +530,22 @@ class BridgeSettingTab extends PluginSettingTab {
           try { await this.plugin.saveData(this.plugin.settings); }
           catch { this.plugin.settings.recordOpenMode = previous; d.setValue(previous); new Notice("打开方式保存失败，请重试"); }
         }));
-    for (const [key, label] of [
-      ["root", "保存根目录"],
-      ["videos", "视频库子目录"],
-      ["playlists", "Playlist 子目录"],
-    ] as const)
-      new Setting(containerEl)
-        .setName(label)
-        .setDesc("仅影响新记录；已有记录保持原位置。")
-        .addText((t) =>
-          t.setValue(this.plugin.settings[key]).onChange(async (value) => {
-            try {
-              safePath(value);
-              this.plugin.settings[key] = value;
-              await this.plugin.saveData(this.plugin.settings);
-            } catch {
-              new Notice("请输入有效的 Vault 相对目录");
-            }
-          }),
-        );
+    const draft = {...this.plugin.settings};
+    for (const [key,label] of [["root","保存根目录"],["videos","视频库子目录"],["playlists","Playlist 子目录"]] as const)
+      new Setting(containerEl).setName(label).setDesc("应用后预览受管文件迁移。").addText(t=>t.setValue(draft[key]).onChange(value=>{draft[key]=value;}));
+    new Setting(containerEl).setName("目录变更").addButton(b=>b.setButtonText("应用并预览").onClick(()=>{
+      try {
+        const next={...this.plugin.settings,root:safePath(draft.root),videos:safePath(draft.videos),playlists:safePath(draft.playlists)};
+        void this.plugin.showV5(next);
+      } catch {new Notice("请输入有效的 Vault 相对目录");}
+    }));
     new Setting(containerEl).setName("简洁属性显示").setDesc("只在 TSNotes 管理笔记中隐藏技术字段；源码和临时显示命令可查看完整信息，不影响其他笔记。")
       .addToggle(toggle => toggle.setValue(this.plugin.settings.compactProperties !== false).onChange(async value => {
         const old = this.plugin.settings.compactProperties; this.plugin.settings.compactProperties = value;
         try {await this.plugin.saveData(this.plugin.settings); this.plugin.propertyPresentation.refresh();}
         catch {this.plugin.settings.compactProperties = old; toggle.setValue(old !== false); new Notice("设置保存失败");}
       }));
-    new Setting(containerEl).setName("视频库视图").setDesc("总览留在根目录；视频、Playlist、Resources 与 _data 位于 Library 内。旧资料须先预览确认迁移。")
+    new Setting(containerEl).setName("视频库视图").setDesc("两个 Index 位于根目录，Library 保存记录、资源和 _system。首次升级前请检查清单。")
       .addButton(b => b.setButtonText("视频总览").onClick(() => this.plugin.openLibrary("videos")))
       .addButton(b => b.setButtonText("Playlist 总览").onClick(() => this.plugin.openLibrary("playlists")))
       .addButton(b => b.setButtonText("迁移预览").onClick(() => this.plugin.previewLibraryUpgrade()))

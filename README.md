@@ -1,6 +1,32 @@
 # TSNotes × Obsidian
 
-版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.1.19 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
+版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.2.0 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
+
+## Library v5
+
+```text
+TSNotes/
+├── Videos Index.base
+├── Playlists Index.base
+└── Library/
+    ├── AGENTS.md
+    ├── README.md
+    ├── Videos/
+    ├── Playlists/
+    ├── Resources/
+    └── _system/
+        ├── library.json
+        ├── Playlist Videos.base
+        └── playlists/
+```
+
+- 已有 v4 库首次启动时自动预检。核对文件清单、引用和冲突，再点一次确认。关闭窗口可以继续使用 v4。后续通过命令面板的 **Preview library layout migration** 重开预览。
+- 在插件设置中修改根目录或子目录名，先预览影响，再应用。移动保留文件身份、自定义属性、正文和 Base 设置，并更新可解析的引用。有重名、重复身份或关系不一致时暂停。
+- 新建库直接使用 v5。两个 Index 用于日常浏览，播放列表笔记沿用共享嵌入视图。可折叠 Library。在 README 或 AGENTS 的「用户补充说明」区域添加内容。
+- 中断后从 **Resume Library migration** 继续，或用 **Roll back Library migration** 恢复。插件先验证哈希，再写入。检测到后续编辑或新增文件时停止回滚。备份与日志在本机 `~/Library/Application Support/TSNotes Bridge Peng/library-v5/`。
+- 跨库复制与移动使用 `tsnotes-operator-peng` 2.1 或更高兼容版本。先预览并核对两端库的布局。目录升级由 Bridge 处理。
+
+下文带旧版本号的章节保留历史演进和功能说明，目录与文件名以本节为准。
 
 ## 安装和配对
 
@@ -37,7 +63,7 @@
 
 ## 文件、身份和 Properties
 
-初始位置为 `TSNotes/Videos/` 或 `TSNotes/Playlists/<列表名>/`。同名时使用短 UUID 后缀，已有文件不覆盖。更改设置只影响后续创建，不搬迁或重命名历史文件。
+v5 新记录默认直接建在 `TSNotes/Library/Videos/` 和 `TSNotes/Library/Playlists/`。同名时使用短 UUID 后缀。目录设置的变化通过迁移预览应用。
 
 同一 Vault 的可播放视频只有一篇主记录。YouTube 使用视频 ID；Bilibili 使用 CID 和 BV/分 P 交叉校验；百度网盘优先使用文件 ID、Object Key，路径与 MD5 只作为辅助资料，不能当作永久身份。歧义和重复 UUID 会阻止受影响操作。
 
@@ -61,7 +87,7 @@
 
 可选字段及刷新策略在插件设置中配置。未知属性、用户状态、标签、备注和视频正文保留。字段改名不自动迁移历史笔记。核心字段不能用自定义映射覆盖，不应手工删除或复制 UUID。
 
-列表成员数据在 `TSNotes/_data/playlists/<列表文档 UUID>.json` 中，必须随 Vault 备份。该文件不是缓存；丢失或损坏时停止更新成员关系，不清空已有成员。网站视频删除或 Playlist 缩减不会删除本地笔记。
+列表成员数据在 `TSNotes/Library/_system/playlists/<列表文档 UUID>.json` 中，必须随 Vault 备份。该文件不是缓存；丢失或损坏时停止更新成员关系，不清空已有成员。网站视频删除或 Playlist 缩减不会删除本地笔记。
 
 ## 播放与资源
 

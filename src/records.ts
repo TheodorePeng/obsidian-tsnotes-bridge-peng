@@ -208,7 +208,7 @@ export class RecordService {
       if (this.maintenanceActive) throw Error("library_maintenance_in_progress");
       const p = validatePrepared(value),
         settings = this.settings(),
-        root = libraryPaths(settings).storageRoot;
+        relations = libraryPaths(settings).relations;
       await this.storage.ensureLibrary?.(settings);
       let entry = this.index.find(p),
         created = false,
@@ -234,7 +234,7 @@ export class RecordService {
             DedupeURL: text(p.parent.fields.dedupeUrl),
             "Created time": new Date().toISOString(),
             "Playlist ID": text(p.parent.fields.playlistId),
-            "Relations Path": root + "/_data/playlists/" + id + ".json",
+            "Relations Path": relations + "/" + id + ".json",
             ...mapped(p.parent.fields, settings, "playlist"),
           };
           await this.storage.create(path, props, playlistEmbed(settings));
