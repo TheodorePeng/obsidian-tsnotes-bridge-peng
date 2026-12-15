@@ -202,19 +202,22 @@ export class RecordService {
       await this.storage.verify(entry.path, text(entry.props.TSNotesID));
     return entry;
   }
-  async ensure(value: unknown, open = true): Promise<unknown> {
+  async ensure(value: unknown, open = true, createOnly = false): Promise<unknown> {
     if (this.maintenanceActive) throw Error("library_maintenance_in_progress");
     return this.serial(async () => {
       if (this.maintenanceActive) throw Error("library_maintenance_in_progress");
       const p = validatePrepared(value),
         settings = this.settings(),
         relations = libraryPaths(settings).relations;
-      await this.storage.ensureLibrary?.(settings);
+      if (createOnly && p.parent) throw Error("unexpected_playlist_record");
       let entry = this.index.find(p),
         created = false,
         parent: Entry | null = null;
       if (entry)
         await this.storage.verify(entry.path, text(entry.props.TSNotesID));
+      if (createOnly && entry)
+        return {documentId:entry.props.TSNotesID,path:entry.path,created:false,written:false};
+      await this.storage.ensureLibrary?.(settings);
       if (p.parent) {
         parent = this.index.unique(
           this.index.candidates("key", [p.parent.dedupeKey]),

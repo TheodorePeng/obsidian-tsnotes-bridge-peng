@@ -85,7 +85,7 @@ export class BridgeServer {
             "status",
             "report-playback",
             "resource-query", "resource-begin", "resource-chunk", "resource-status",
-            "resource-preview", "resource-commit", "resource-cancel",
+            "resource-preview", "resource-commit", "resource-cancel", "resource-open", "resource-repair",
           ].includes(r.action)
         )
           throw Error("invalid_request");
@@ -154,7 +154,7 @@ export class BridgeServer {
   }
   private async execute(r: RequestEnvelope): Promise<unknown> {
     if (r.action === "status")
-      return { vaultId: this.local.vaultId, connected: this.connected, metadataIndexReady: this.metadataIndexReady(), protocolVersion: "1.2", capabilities:["resource-import-v1"] };
+      return { vaultId: this.local.vaultId, connected: this.connected, metadataIndexReady: this.metadataIndexReady(), protocolVersion: "1.2", capabilities:["resource-import-v1","resource-video-workflow-v1"] };
     if(r.action==="report-playback")return this.playback.report(r.payload);
     if (r.action === "consume-launch") {
       const ticket = String(r.payload.ticket || ""),

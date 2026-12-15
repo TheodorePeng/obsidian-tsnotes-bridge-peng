@@ -213,6 +213,17 @@ export default class TSNotesBridgePlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({
+      id:"inspect-resource-library",name:"检查 TSNotes 资源与附件",
+      callback:()=>{void this.resources.inspectionReport().then(issues=>{
+        const modal=new Modal(this.app);
+        modal.setTitle("TSNotes 资源完整性检查");
+        modal.contentEl.createEl("p",{text:issues.length?`发现 ${issues.length} 项待检查内容`:"当前未发现资源问题"});
+        const list=modal.contentEl.createEl("ul");
+        for(const issue of issues)list.createEl("li",{text:issue});
+        modal.open();
+      }).catch(error=>new Notice("资源检查失败 · "+String(error)));},
+    });
     this.addCommand({ id: "open-video-library", name: "Open video library", callback: () => { void this.openLibrary("videos"); } });
     this.addCommand({ id: "open-playlist-library", name: "Open playlist library", callback: () => { void this.openLibrary("playlists"); } });
     this.addCommand({ id: "preview-library-migration", name: "Preview Library and property migration", callback: () => { void this.previewLibraryUpgrade(); } });

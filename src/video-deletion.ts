@@ -120,7 +120,7 @@ export class VideoDeletionModal extends Modal {
 
   onOpen(): void {
     this.setTitle("删除当前视频及其关联文档");
-    this.contentEl.createEl("p", { text: "以下文档将按 Obsidian 的删除设置处理。其他笔记中的引用会保留。" });
+    this.contentEl.createEl("p", { text: "以下文档将按 Obsidian 的删除设置处理。其他笔记中的引用会保留。图片可通过「检查 TSNotes 资源与附件」查看引用情况。" });
     const list = this.contentEl.createEl("ul");
     const labels = { video: "视频主笔记", subtitle: "字幕", "ai-notes": "AI 笔记" };
     for (const { path, type } of [this.plan.video, ...this.plan.resources])

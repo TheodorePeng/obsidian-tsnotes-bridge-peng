@@ -1,6 +1,6 @@
 # TSNotes × Obsidian
 
-版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.2.1 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
+版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.2.2 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
 
 ## Library v5
 
