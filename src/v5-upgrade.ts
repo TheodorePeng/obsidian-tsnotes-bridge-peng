@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import {
   type App,
+  Notice,
   FileSystemAdapter,
   MarkdownView,
   TFile,
@@ -17,6 +18,7 @@ import {
   statfs,
   realpath,
   readdir,
+  lstat,
 } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { homedir } from "node:os";
@@ -38,7 +40,7 @@ import {
 import type { RecordService } from "./records";
 import type { ResourceService } from "./resources";
 
-type Phase = "applying" | "complete" | "rollback" | "rolled-back";
+type Phase = "staging" | "applying" | "complete" | "rollback" | "rolled-back";
 interface Journal {
   id: string;
   phase: Phase;
@@ -46,6 +48,7 @@ interface Journal {
   digest: string;
   step: number;
   pending: boolean;
+  autoClean?: boolean;
 }
 async function exists(path: string) {
   try {
@@ -59,8 +62,14 @@ async function exists(path: string) {
 async function atomic(path: string, data: string | Buffer) {
   await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
   const temp = path + "." + randomUUID();
-  await writeFile(temp, data, { flag: "wx", mode: 0o600, flush: true });
-  await rename(temp, path);
+  try {
+    await writeFile(temp, data, { flag: "wx", mode: 0o600, flush: true });
+    await rename(temp, path);
+  } finally {
+    await unlink(temp).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
 }
 export class V5Upgrade {
   version: 4 | 5 = 4;
@@ -79,6 +88,7 @@ export class V5Upgrade {
     private persist: (s: BridgeSettings) => Promise<void>,
     private localRoot = homedir(),
   ) {
+    localRoot = realpathSync(localRoot);
     this.root = realpathSync(
       (app.vault.adapter as FileSystemAdapter).getBasePath(),
     );
@@ -167,6 +177,8 @@ export class V5Upgrade {
   }
   private async folders(paths: string[]) {
     for (const path of paths) {
+      // Older previews included the Vault root for top-level referrers.
+      if (path === ".") continue;
       let dir = "";
       for (const name of path.split("/")) {
         dir = dir ? dir + "/" + name : name;
@@ -178,6 +190,7 @@ export class V5Upgrade {
   }
   private async empty(paths: string[]) {
     for (const path of paths) {
+      if (path === ".") continue;
       const dir = join(this.root, path);
       if (!(await exists(dir))) continue;
       check((await realpath(dir)) === dir, "目录身份变化 " + path);
@@ -205,9 +218,15 @@ export class V5Upgrade {
         );
   }
   async initialize() {
+    if (await exists(join(this.local, "cleanup")))
+      await this.exclusive(() => this.tryCleanup());
     const j = await this.latest();
-    if (j && ["applying", "rollback"].includes(j.phase))
-      throw Error("升级未完成，请执行恢复或回滚");
+    if (j?.phase === "staging")
+      await this.exclusive(() => this.discardStaging(j));
+    else if (j?.phase === "applying" || j?.phase === "rollback")
+      await this.recover(j.phase === "rollback");
+    else if (j?.autoClean)
+      await this.exclusive(() => this.tryCleanup(j));
     await this.inspectDisk(this.settings);
     const s = this.settings,
       p = v5Paths(s),
@@ -352,6 +371,75 @@ export class V5Upgrade {
   private save(j: Journal) {
     return atomic(join(this.folder(j.id), "journal.json"), JSON.stringify(j));
   }
+  private async removeFile(path: string, expected?: string) {
+    let info;
+    try {
+      info = await lstat(path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
+    }
+    check(info.isFile(), "清理遇到未知文件类型 " + path);
+    if (expected !== undefined)
+      check((await readFile(path, "utf8")) === expected, "清理任务身份变化");
+    await unlink(path);
+  }
+  private async removeEmpty(path: string) {
+    try {
+      await rmdir(path);
+    } catch (e) {
+      if (!["ENOENT", "ENOTEMPTY"].includes((e as NodeJS.ErrnoException).code || ""))
+        throw e;
+    }
+  }
+  private async discardStaging(j: Journal) {
+    check(j.phase === "staging" && j.step === 0 && !j.pending &&
+      !(await exists(this.pending)), "预备任务状态不一致");
+    j.phase = "rolled-back";
+    await this.save(j);
+    return this.tryCleanup(j);
+  }
+  private async tryCleanup(j?: Journal): Promise<boolean> {
+    try {
+      const marker = join(this.local, "cleanup");
+      if (await exists(this.local))
+        check(await realpath(this.local) === this.local, "清理目录路径变化");
+      if (j) {
+        check(!j.pending && (j.phase === "complete" || j.phase === "rolled-back"),
+          "迁移仍需恢复");
+        await atomic(marker, JSON.stringify({
+          id: j.id,
+          hashes: [...new Set(j.plan.changes.flatMap((c) => [c.before, c.after]).filter(Boolean))],
+        }));
+      }
+      const { id, hashes } = JSON.parse(await readFile(marker, "utf8")) as {
+        id: string; hashes: string[];
+      };
+      const folder = this.folder(id);
+      check(Array.isArray(hashes) && hashes.every((h) => /^[a-f0-9]{64}$/.test(h)),
+        "清理文件清单无效");
+      if (await exists(folder))
+        check(await realpath(folder) === folder, "任务目录路径变化");
+      await this.removeFile(this.pending, id);
+      await this.removeFile(join(this.local, "latest"), id);
+      if (await exists(folder)) {
+        const owned = new Set([...hashes, "journal.json"]);
+        for (const name of await readdir(folder)) {
+          const interruptedWrite = /^(.*)\.([a-f0-9-]{36})$/.exec(name);
+          if (owned.has(name) || (interruptedWrite && owned.has(interruptedWrite[1])))
+            await this.removeFile(join(folder, name));
+        }
+        await this.removeEmpty(folder);
+        if (await exists(folder)) Notice && new Notice("迁移目录有未知文件，已保留");
+      }
+      await this.removeFile(marker);
+      await this.removeEmpty(this.local);
+      return true;
+    } catch (error) {
+      Notice && new Notice("升级数据已验证，临时文件清理待重试。 " + String(error));
+      return false;
+    }
+  }
   private async blob(j: Journal, h: string) {
     check(/^[a-f0-9]{64}$/.test(h), "备份身份错误");
     const data = await readFile(join(this.folder(j.id), h));
@@ -376,26 +464,35 @@ export class V5Upgrade {
       check(fresh.digest === confirmed.digest, "预览已失效，请重新检查");
       const { plan, digest, blobs } = fresh;
       await this.cleanEditors(new Set(plan.changes.map((c) => c.from || c.to)));
+      check(!(await exists(join(this.local, "cleanup"))), "请先重载插件完成临时文件清理");
       const size = [...blobs.values()].reduce((n, b) => n + b.length, 0);
       for (const path of [this.root, this.localRoot]) {
         const fs = await statfs(path);
         check(fs.bavail * fs.bsize > size + 1024 * 1024, "可用空间不足");
       }
       const j: Journal = {
-        phase: "applying",
+        phase: "staging",
         id: randomUUID(),
         plan,
         digest,
         step: 0,
         pending: false,
+        autoClean: true,
       };
-      for (const [hash, data] of blobs) {
-        await atomic(join(this.folder(j.id), hash), data);
-        await this.blob(j, hash);
-      }
       await this.save(j);
       await atomic(join(this.local, "latest"), j.id);
-      await this.run(j, false);
+      try {
+        for (const [hash, data] of blobs) {
+          await atomic(join(this.folder(j.id), hash), data);
+          await this.blob(j, hash);
+        }
+      } catch (error) {
+        await this.discardStaging(j);
+        throw error;
+      }
+      j.phase = "applying";
+      await this.save(j);
+      return this.execute(j, false);
     });
   }
   async recover(rollback: boolean) {
@@ -406,8 +503,30 @@ export class V5Upgrade {
         rollback ? j.phase !== "rolled-back" : j.phase === "applying",
         "任务状态不适用",
       );
-      await this.run(j, rollback);
+      return this.execute(j, rollback);
     });
+  }
+  private async execute(j: Journal, undo: boolean): Promise<boolean> {
+    try {
+      await this.run(j, undo);
+    } catch (error) {
+      if (!undo && !this.disposed && this.blocked && j.phase === "applying") {
+        const saved = await this.latest();
+        if (saved?.id === j.id && saved.phase === "applying") {
+          try {
+            await this.run(saved, true);
+            await this.tryCleanup(saved);
+          } catch (rollbackError) {
+            if (!this.blocked) throw rollbackError;
+            throw Error("迁移暂停，恢复资料已保留。 " + String(error) +
+              " · " + String(rollbackError));
+          }
+          throw Error("迁移已回滚。 " + String(error));
+        }
+      }
+      throw error;
+    }
+    return this.tryCleanup(j);
   }
   private async state(c: Change) {
     const before = await this.hash(c.from),
@@ -434,9 +553,9 @@ export class V5Upgrade {
       return;
     }
     const h = undo ? c.before! : c.after;
-    const data = await this.blob(j, h);
+    const data = c.before === c.after ? null : await this.blob(j, h);
     if (!c.from) {
-      await this.app.vault.create(path, data.toString());
+      await this.app.vault.create(path, data!.toString());
       return;
     }
     const current = state === "moved" || undo ? c.to : c.from;
@@ -446,7 +565,7 @@ export class V5Upgrade {
     if (undo && expected !== h) {
       await this.app.vault.process(file, (text) => {
         check(contentHash(text) === expected, "回滚前文件已变化");
-        return data.toString();
+        return data!.toString();
       });
     }
     if (current !== path) {
@@ -457,7 +576,7 @@ export class V5Upgrade {
     if (!undo && expected !== h)
       await this.app.vault.process(file, (text) => {
         check(contentHash(text) === expected, "写入前内容发生变化 " + path);
-        return data.toString();
+        return data!.toString();
       });
     check((await this.hash(path)) === h, "写入验证失败 " + path);
   }
@@ -567,8 +686,8 @@ export class V5Upgrade {
       this.resources.index.set({ path: file.path, props });
     }
     j.phase = undo ? "rolled-back" : "complete";
+    j.autoClean = true;
     await this.save(j);
-    await unlink(this.pending);
     this.blocked = false;
   }
 }

@@ -40,10 +40,15 @@ test("rename keeps Base and external link, rollback restores bytes", async (t) =
   const { manager: m, p, read, path } = setup(t);
   assert.equal(await m.initialize(), "v4");
   const raw = read("TSNotes/Videos.base");
-  await m.apply(await m.preview());
+  const plan = await m.preview();
+  assert.ok(!plan.plan.create.includes("."));
+  const cleanup = m.tryCleanup.bind(m);
+  m.tryCleanup = async () => false;
+  await m.apply(plan);
   assert.equal(read(p.videoBase), raw);
   assert.ok(read(p.readme).includes("用户补充"));
   assert.equal(read("outside.md"), "[[TSNotes/Library/Videos/sample|alias]]");
+  m.tryCleanup = cleanup;
   await m.recover(true);
   assert.equal(read("TSNotes/Videos.base"), raw);
   assert.equal(
@@ -66,19 +71,25 @@ test("interruption recovers from disk and rollback respects user changes", async
   await m.initialize();
   const move = vault.rename;
   vault.rename = async (...args) => {
+    if (args[0].path.includes("/_records/")) {
+      await move(...args);
+      m.disposed = true;
+      throw Error("stop");
+    }
     await move(...args);
-    throw Error("stop");
   };
   await assert.rejects(m.apply(await m.preview()), /stop/);
   const n = fixture(root, home).manager;
-  await assert.rejects(n.initialize(), /未完成/);
-  await n.recover(false);
+  assert.equal(await n.initialize(), "v5");
+  assert.equal(await n.latest(), null);
   put(p.videoBase, "changed");
-  await assert.rejects(n.recover(true), /文件变化/);
+  await assert.rejects(n.recover(true), /无 v5 任务/);
 });
 test("v5 path changes keep custom configuration and folder names", async (t) => {
   const { manager: m, settings, path } = setup(t);
   await m.initialize();
+  const cleanup = m.tryCleanup.bind(m);
+  m.tryCleanup = async () => false;
   await m.apply(await m.preview());
   await m.apply(await m.preview({ ...settings, root: "New", videos: "Items" }));
   assert.ok(fs.existsSync(path("New/Library/Items/sample.md")));
@@ -101,6 +112,8 @@ test("unrelated angle links, external URLs and inline code stay byte-identical",
 test("v5 rollback refuses newly added video", async (t) => {
   const { manager: m, put, p } = setup(t);
   await m.initialize();
+  const cleanup = m.tryCleanup.bind(m);
+  m.tryCleanup = async () => false;
   await m.apply(await m.preview());
   put(p.videos + "/later.md", "my new entry");
   await assert.rejects(m.recover(true), /新增/);
@@ -137,4 +150,61 @@ test("canvas file and embedded links move together without touching code", () =>
   );
   assert.equal(out.nodes[0].file, to);
   assert.equal(out.nodes[1].text, "[[TSNotes/Library/Videos/X]]");
+});
+
+test("successful migration drops recovery files and stores no copy for a pure move", async (t) => {
+  const { manager: m } = setup(t);
+  await m.initialize();
+  const preview = await m.preview();
+  const unchanged = preview.plan.changes.find(c => c.from !== c.to && c.before === c.after);
+  assert.ok(unchanged);
+  assert.equal(preview.blobs.has(unchanged.after), false);
+  assert.equal(await m.apply(preview), true);
+  assert.equal(await m.latest(), null);
+  assert.equal(fs.existsSync(m.pending), false);
+  assert.equal(fs.existsSync(m.local), false);
+});
+
+test("an interrupted cleanup retries on startup and preserves unknown files", async (t) => {
+  const { manager: m, root, home } = setup(t);
+  await m.initialize();
+  const remove = m.removeFile.bind(m);
+  let fail = true;
+  m.removeFile = async (...args) => {
+    if (fail && /\/journal\.json$/.test(args[0])) {
+      fail = false;
+      fs.writeFileSync(join(dirname(args[0]), "unknown.txt"), "keep");
+      throw Error("cleanup interruption");
+    }
+    return remove(...args);
+  };
+  assert.equal(await m.apply(await m.preview()), false);
+  const restarted = fixture(root, home).manager;
+  assert.equal(await restarted.initialize(), "v5");
+  assert.equal(await restarted.latest(), null);
+  assert.equal(fs.existsSync(restarted.pending), false);
+  assert.deepEqual(
+    fs.readdirSync(restarted.local, { recursive: true }).filter(path => path.includes("/")).map(path => path.split("/").at(-1)),
+    ["unknown.txt"],
+  );
+});
+
+test("Canvas file rewrites preserve original whitespace and scalar spelling", () => {
+  const input = '{\n\t"nodes": [ { "type": "file", "file": "old.md", "x": 1.0 } ], "edges": []\n}';
+  assert.equal(
+    api.rewrite(input, "C.canvas", new Map([["old.md", "new.md"]]), new Set(["old.md"])),
+    input.replace("old.md", "new.md"),
+  );
+});
+
+test("a staging failure cleans temporary data before changing Vault files", async (t) => {
+  const { manager: m, p, path, read } = setup(t);
+  await m.initialize();
+  const original = read("outside.md");
+  m.blob = async () => { throw Error("cannot verify staging"); };
+  await assert.rejects(m.apply(await m.preview()), /cannot verify staging/);
+  assert.equal(read("outside.md"), original);
+  assert.equal(fs.existsSync(path(p.descriptor)), false);
+  assert.equal(await m.latest(), null);
+  assert.equal(fs.existsSync(m.local), false);
 });

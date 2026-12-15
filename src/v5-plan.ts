@@ -271,8 +271,10 @@ export async function preview(
       plan.guards[to] = h;
       return;
     }
-    if (old && original) blobs.set(original, old);
-    blobs.set(h, data);
+    if (original !== h) {
+      if (old && original) blobs.set(original, old);
+      blobs.set(h, data);
+    }
     plan.changes.push({ from, to, before: original, after: h });
   };
   for (const [path, raw] of contents) {
@@ -339,7 +341,7 @@ export async function preview(
     dst.playlists,
     dst.relations,
     dst.resources,
-    ...plan.changes.map((x) => posix.dirname(x.to)),
+    ...plan.changes.map((x) => posix.dirname(x.to)).filter((dir) => dir !== "."),
   ]);
   for (const path of needed) {
     const f = app.vault.getAbstractFileByPath(path);

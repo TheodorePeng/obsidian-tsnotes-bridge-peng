@@ -38,8 +38,8 @@ function guide(p: Paths, agent: boolean) {
 ## 数据保护
 可以修改个人备注、标签和自定义属性。请保留 UUID、来源身份、成员关系和资源保护字段。
 本地已保存数量可以小于网站总数。备份请包含整个 Library，特别是 _system/playlists 中的正式关系数据。
-目录变更请在插件设置中预览。迁移中断时运行 Resume Library migration，恢复旧版时运行 Roll back Library migration。
-回滚会先检查后续改动。不要直接删除系统目录或手工复制带身份的笔记。
+目录变更请在插件设置中预览。中断任务会在重载时检查并尝试继续，也可用 Resume Library migration。
+未完成时可用 Roll back Library migration。验证成功后自动清理恢复数据。不要直接删除系统目录或手工复制带身份的笔记。
 
 ## 交给 AI
 例如「请用 tsnotes-operator-peng 预览把当前播放列表复制到另一个 Vault」。
@@ -169,6 +169,7 @@ export function rewrite(
   };
   if (source.endsWith(".canvas")) {
     const canvas = JSON.parse(raw);
+    const original = JSON.stringify(canvas);
     let changed = false;
     for (const n of canvas.nodes || []) {
       if (n.type === "file" && moves.has(n.file)) {
@@ -181,7 +182,25 @@ export function rewrite(
         n.text = next;
       }
     }
-    return changed ? JSON.stringify(canvas, null, 2) + "\n" : raw;
+    if (!changed) return raw;
+    // Align JSON tokens to keep the user's Canvas formatting and untouched escapes.
+    const token = /"(?:[^"\\]|\\[\s\S])*"|[^\s"{}\[\],:]+|[{}\[\],:]/g;
+    const before = original.match(token) ?? [];
+    const after = JSON.stringify(canvas).match(token) ?? [];
+    let i = 0;
+    const output = raw.replace(token, (part) => {
+      const old = before[i], next = after[i++];
+      if (part === old) return next;
+      if (old?.startsWith('"') && part.startsWith('"') && JSON.parse(part) === JSON.parse(old))
+        return old === next ? part : next;
+      // Number spelling (such as 1.0) is also preserved.
+      if (old === next && /^-?\d/.test(part) && Number(part) === Number(old))
+        return part;
+      throw Error("Canvas 格式无法无损更新 " + source);
+    });
+    if (i !== before.length || i !== after.length)
+      throw Error("Canvas 格式无法无损更新 " + source);
+    return output;
   }
   let next = raw
     .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`+[^`\n]*`+)/g)

@@ -1,6 +1,6 @@
 # TSNotes × Obsidian
 
-版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.2.0 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
+版本：浏览器扩展 0.8.14 / TSNotes Bridge Peng 0.2.1 / 桥接能力 1.2（HTTP 兼容 1.0，资源导入 resource-import-v1）。桌面 macOS；首轮验收环境 ego lite。
 
 ## Library v5
 
@@ -23,7 +23,7 @@ TSNotes/
 - 已有 v4 库首次启动时自动预检。核对文件清单、引用和冲突，再点一次确认。关闭窗口可以继续使用 v4。后续通过命令面板的 **Preview library layout migration** 重开预览。
 - 在插件设置中修改根目录或子目录名，先预览影响，再应用。移动保留文件身份、自定义属性、正文和 Base 设置，并更新可解析的引用。有重名、重复身份或关系不一致时暂停。
 - 新建库直接使用 v5。两个 Index 用于日常浏览，播放列表笔记沿用共享嵌入视图。可折叠 Library。在 README 或 AGENTS 的「用户补充说明」区域添加内容。
-- 中断后从 **Resume Library migration** 继续，或用 **Roll back Library migration** 恢复。插件先验证哈希，再写入。检测到后续编辑或新增文件时停止回滚。备份与日志在本机 `~/Library/Application Support/TSNotes Bridge Peng/library-v5/`。
+- 中断后重载会检查并尝试续跑。未完成任务也可通过 **Resume Library migration** 或 **Roll back Library migration** 处理。插件验证文件及链接后自动清理临时数据，清理后不再提供此任务的回滚。遇到冲突时保留恢复资料。临时目录位于本机 `~/Library/Application Support/TSNotes Bridge Peng/library-v5/`。
 - 跨库复制与移动使用 `tsnotes-operator-peng` 2.1 或更高兼容版本。先预览并核对两端库的布局。目录升级由 Bridge 处理。
 
 下文带旧版本号的章节保留历史演进和功能说明，目录与文件名以本节为准。

@@ -25,6 +25,7 @@ const mocks = {
   TFile: File,
   TFolder: Folder,
   MarkdownView: class {},
+  Notice: class {},
   parseYaml: parse,
   stringifyYaml: stringify,
 };
@@ -51,7 +52,7 @@ export const api = mod.exports;
 export function fixture(root, home, settings = structuredClone(api.defaults)) {
   const path = (p) => join(root, p);
   const get = (p) =>
-    !fs.existsSync(path(p))
+    p === "." || !fs.existsSync(path(p))
       ? null
       : fs.statSync(path(p)).isDirectory()
         ? new Folder(p, fs.readdirSync(path(p)))

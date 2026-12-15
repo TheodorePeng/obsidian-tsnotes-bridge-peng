@@ -7,9 +7,10 @@ import {
   readFile,
   writeFile,
   stat,
+  rm,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 const [flag, path, ...extra] = process.argv.slice(2);
 if (flag !== "--vault" || !path?.startsWith("/") || extra.length)
@@ -43,62 +44,45 @@ if (previous && JSON.parse(previous).id !== manifest.id)
 for (const name of ["main.js", "manifest.json"]) await stat(name);
 const backup = await mkdtemp(join(tmpdir(), "tsnotes-bridge-backup-"));
 const hashes = {};
-for (const name of ["main.js", "manifest.json", "styles.css", "data.json"]) {
+for (const name of ["main.js", "manifest.json", "data.json"]) {
   try {
     const bytes = await readFile(join(dest, name));
     hashes[name] = createHash("sha256").update(bytes).digest("hex");
-    await copyFile(join(dest, name), join(backup, name));
+    if (name === "main.js" || name === "manifest.json")
+      await copyFile(join(dest, name), join(backup, name));
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
-}
-// Back up the device presentation identity separately; never print its contents.
-try {
-  const data = JSON.parse(await readFile(join(dest, "data.json"), "utf8"));
-  if (
-    typeof data.vaultId === "string" &&
-    /^[a-f0-9-]{36}$/i.test(data.vaultId)
-  ) {
-    const file = join(
-      homedir(),
-      "Library",
-      "Application Support",
-      "TSNotes Bridge Peng",
-      data.vaultId + ".presentation.json",
-    );
-    try {
-      const bytes = await readFile(file);
-      hashes["presentation.json"] = createHash("sha256")
-        .update(bytes)
-        .digest("hex");
-      await copyFile(file, join(backup, "presentation.json"));
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
-    }
-  }
-} catch (e) {
-  if (e.code !== "ENOENT") throw e;
 }
 await writeFile(join(backup, "baseline.json"), JSON.stringify(hashes), {
   mode: 0o600,
 });
 await mkdir(dest, { recursive: true });
-for (const name of ["main.js", "manifest.json"]) {
-  await stat(name);
-  await copyFile(name, join(dest, name));
+const artifacts = ["main.js", "manifest.json"];
+try {
+  for (const name of artifacts) await copyFile(name, join(dest, name));
+  for (const name of artifacts)
+    if (!(await readFile(name)).equals(await readFile(join(dest, name))))
+      throw Error("deployed_artifact_mismatch");
+  if (hashes["data.json"] &&
+      createHash("sha256").update(await readFile(join(dest, "data.json"))).digest("hex") !== hashes["data.json"])
+    throw Error("settings_changed_during_deployment");
+} catch (error) {
+  try {
+    for (const name of artifacts) {
+      if (hashes[name]) {
+        await copyFile(join(backup, name), join(dest, name));
+        const restored = createHash("sha256").update(await readFile(join(dest, name))).digest("hex");
+        if (restored !== hashes[name]) throw Error("restored_artifact_mismatch");
+      } else {
+        await rm(join(dest, name), { force: true });
+      }
+    }
+  } catch (recovery) {
+    throw Error("Deployment recovery requires " + backup, { cause: recovery });
+  }
+  await rm(backup, { recursive: true });
+  throw error;
 }
-for (const name of ["main.js", "manifest.json"]) {
-  const source = await readFile(name),
-    installed = await readFile(join(dest, name));
-  if (!source.equals(installed)) throw Error("deployed_artifact_mismatch");
-}
-if (
-  hashes["data.json"] &&
-  createHash("sha256")
-    .update(await readFile(join(dest, "data.json")))
-    .digest("hex") !== hashes["data.json"]
-)
-  throw Error("settings_changed_during_deployment");
-console.log(
-  JSON.stringify({ deployedTo: dest, backup, settingsPreserved: true }),
-);
+await rm(backup, { recursive: true });
+console.log(JSON.stringify({ deployedTo: dest, temporaryCopyRemoved: true, settingsPreserved: true }));
